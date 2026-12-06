@@ -1,0 +1,50 @@
+services:
+  semaphore:
+    image: semaphoreui/semaphore:v2.20.24
+    container_name: semaphore
+    restart: unless-stopped
+    ports:
+      - "18096:3000"
+    user: "1001:1001"
+    entrypoint: ["/sbin/tini", "--", "/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mkdir -p /var/lib/semaphore /var/lib/database
+        if [ ! -s /var/lib/semaphore/admin_password ]; then
+          od -An -tx1 -N16 /dev/urandom | tr -d ' \n' > /var/lib/semaphore/admin_password
+          chmod 600 /var/lib/semaphore/admin_password
+          echo "Semaphore initial admin password: $$(cat /var/lib/semaphore/admin_password)"
+        fi
+        if [ ! -s /var/lib/semaphore/access_key_encryption ]; then
+          head -c 32 /dev/urandom | base64 | tr -d '\n' > /var/lib/semaphore/access_key_encryption
+          chmod 600 /var/lib/semaphore/access_key_encryption
+        fi
+        IP=$$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($$i=="src") {print $$(i+1); exit}}')
+        if [ -z "$${IP:-}" ]; then IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); fi
+        if [ -z "$${IP:-}" ]; then IP=127.0.0.1; fi
+        export SEMAPHORE_WEB_ROOT="http://$${IP}:18096"
+        export SEMAPHORE_DB_DIALECT=sqlite
+        export SEMAPHORE_DB_PATH=/var/lib/database
+        export SEMAPHORE_ADMIN=admin
+        export SEMAPHORE_ADMIN_NAME=Admin
+        export SEMAPHORE_ADMIN_EMAIL=admin@localhost
+        export SEMAPHORE_ADMIN_PASSWORD_FILE=/var/lib/semaphore/admin_password
+        export SEMAPHORE_ACCESS_KEY_ENCRYPTION_FILE=/var/lib/semaphore/access_key_encryption
+        exec /usr/local/bin/server-wrapper
+    environment:
+      - "TZ=Asia/Shanghai"
+    volumes:
+      - "/Volume1/DockerAppData/semaphore/config:/var/lib/semaphore"
+      - "/Volume1/DockerAppData/semaphore/db:/var/lib/database"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+
+x-app-meta:
+  web:
+    port: 18096
+    protocol: http
